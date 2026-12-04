@@ -69,6 +69,11 @@ export function getState(ctx: ExtensionContext): ReSessionState {
 	return state;
 }
 
+/** Clear a session's shut-down tombstone on `session_start` so a parked-and-revived session reusing the same id gets a fresh live state, while any old disposed state object held by a pre-shutdown call remains permanently disposed. */
+export function reactivateState(sessionId: string): void {
+	shutdownSessions.delete(sessionId);
+}
+
 /** Idempotent teardown for session_shutdown: records the session as permanently shut down, closes the r2 process, invalidates any in-flight spawn, and drops the state entry. */
 export function shutdownState(sessionId: string): void {
 	shutdownSessions.add(sessionId);

@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { zod, type ExtensionAPI, type ExtensionContext, type ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import initExtension, { openBinary } from "../extensions/re/index.ts";
 import type { R2Session } from "../extensions/re/r2.ts";
@@ -247,5 +250,113 @@ describe("session R2Session spawn serialization and leak prevention", () => {
 		const block = result.content[0];
 		expect(block?.type === "text" ? block.text : "").toContain("shut down");
 		expect(getState(ctx).r2).toBeNull();
+	});
+
+	test("shutdown -> session_start (same id) reactivates with a fresh state, restores re.binary, and allows open_binary", async () => {
+		const sessionId = "state-test-park-and-revive";
+		const dir = await mkdtemp(join(tmpdir(), "omp-re-revive-"));
+		const fakeR2Path = join(dir, "fake-r2.sh");
+		const binA = join(dir, "sample-a.bin");
+		const binB = join(dir, "sample-b.bin");
+		await writeFile(
+			fakeR2Path,
+			[
+				"#!/bin/sh",
+				"printf '\\0'",
+				"while IFS= read -r line; do",
+				"  case \"$line\" in",
+				"    '?e '*) printf '%s\\0' \"${line#'?e '}\" ;;",
+				"    *) printf '[]\\0' ;;",
+				"  esac",
+				"done",
+				"",
+			].join("\n"),
+		);
+		await chmod(fakeR2Path, 0o755);
+		await writeFile(binA, "A");
+		await writeFile(binB, "B");
+		const realBinA = await realpath(binA);
+		const realBinB = await realpath(binB);
+
+		const prevR2Path = process.env.OMPRE_R2_PATH;
+		process.env.OMPRE_R2_PATH = fakeR2Path;
+
+		const tools = new Map<string, ToolDefinition<any, any>>();
+		const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>();
+		const entries: Array<{ type: string; id: string; customType: string; data: unknown }> = [];
+
+		const pi = {
+			zod,
+			registerMessageRenderer: () => {},
+			registerTool: (def: ToolDefinition<any, any>) => tools.set(def.name, def),
+			registerFlag: () => {},
+			getFlag: () => undefined,
+			registerCommand: () => {},
+			registerShortcut: () => {},
+			on: (event: string, fn: (...args: unknown[]) => unknown) => {
+				const list = handlers.get(event) ?? [];
+				list.push(fn);
+				handlers.set(event, list);
+			},
+			appendEntry: (customType: string, data?: unknown) => {
+				entries.push({ type: "custom", id: `e-${entries.length}`, customType, data });
+			},
+			sendMessage: () => {},
+		} as unknown as ExtensionAPI;
+
+		const ctx = {
+			ui: { setWidget: () => {}, notify: () => {} },
+			sessionManager: { getSessionId: () => sessionId, getEntries: () => entries },
+		} as unknown as ExtensionContext;
+
+		try {
+			await initExtension(pi);
+			const oldState = getState(ctx);
+			oldState.binaryPath = realBinA;
+
+			// Seed persisted entries as a parked session on disk would hold.
+			entries.push(
+				{ type: "custom", id: "e-bin", customType: "re.binary", data: { path: realBinA } },
+				{
+					type: "custom",
+					id: "e-ev",
+					customType: "re.evidence",
+					data: { id: "aaaa1111", tool: "hash_binary", ea: "0x0", summary: "ok" },
+				},
+			);
+
+			// Park: fire session_shutdown.
+			for (const fn of handlers.get("session_shutdown") ?? []) {
+				await fn({}, ctx);
+			}
+
+			// Revive with the exact same sessionId: fire session_start handlers in registration order.
+			for (const fn of handlers.get("session_start") ?? []) {
+				await fn({}, ctx);
+			}
+
+			// Old pre-shutdown state object stays permanently disposed (in-flight pre-park calls cannot revive it).
+			await expect(ensureR2(oldState)).rejects.toThrow("shut down");
+
+			// Fresh state is active, evidence was rehydrated on it, and re.binary was restored.
+			const revivedState = getState(ctx);
+			expect(revivedState).not.toBe(oldState);
+			expect(revivedState.evidenceCount).toBe(1);
+			expect(revivedState.binaryPath).toBe(realBinA);
+			expect(revivedState.r2).not.toBeNull();
+			expect(revivedState.r2?.isClosed).toBe(false);
+
+			// open_binary works on the revived session.
+			const openTool = tools.get("open_binary")!;
+			const res = await openTool.execute("call-revived", { path: binB }, undefined, undefined, ctx);
+			expect((res as { isError?: boolean }).isError).toBeUndefined();
+			expect(revivedState.binaryPath).toBe(realBinB);
+			expect(revivedState.r2?.isClosed).toBe(false);
+		} finally {
+			shutdownState(sessionId);
+			if (prevR2Path === undefined) delete process.env.OMPRE_R2_PATH;
+			else process.env.OMPRE_R2_PATH = prevR2Path;
+			await rm(dir, { recursive: true, force: true });
+		}
 	});
 });

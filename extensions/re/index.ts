@@ -6,7 +6,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
 import { assertR2Available, resolveBinaryPath } from "./r2.ts";
-import { assertSessionActive, getState, openR2, shutdownState, type SpawnR2 } from "./state.ts";
+import { assertSessionActive, getState, openR2, reactivateState, shutdownState, type SpawnR2 } from "./state.ts";
 import { registerReadTools } from "./tools-read.ts";
 import { registerMutateTools, undoLastAnnotation } from "./tools-mutate.ts";
 import { registerTriageTools } from "./tools-triage.ts";
@@ -56,6 +56,12 @@ function lastRecordedBinaryPath(ctx: ExtensionContext): string | undefined {
 }
 
 export default async function (pi: ExtensionAPI) {
+	// Register first so every downstream session_start handler (evidence.ts, ui.ts, and binary restore below)
+	// sees a fresh live state when omp revives a parked session reusing the same session id.
+	pi.on("session_start", (_event, ctx) => {
+		reactivateState(ctx.sessionManager.getSessionId());
+	});
+
 	pi.registerMessageRenderer<{ path?: string }>("re.binary", (message, _options, theme) => {
 		const path = message.details?.path;
 		const line = replaceTabs(theme.fg("accent", `[re: opened ${typeof path === "string" ? path : "?"}]`));

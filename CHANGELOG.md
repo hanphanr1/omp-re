@@ -35,8 +35,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Fixed picker panels and the code view to fall back to text notifications in
   non-TUI modes (`ctx.mode !== "tui"`, e.g. RPC/ACP) as well as headless mode.
 - Serialized per-session `R2Session` opens and lazy respawns so concurrent
-  calls share a single in-flight spawn and superseded or post-shutdown spawns
-  close immediately without leaking radare2 processes.
+  calls share a single in-flight spawn, `session_shutdown` during `open_binary`
+  path/r2 validation or during spawn closes/rejects without leaking radare2
+  processes, and parked-and-revived sessions reusing the same session id
+  reactivate cleanly on `session_start`.
 - Hoisted Zod parameter schemas and used arrow-function `execute` handlers in
   `tools-read.ts`, `tools-mutate.ts`, and `tools-triage.ts` so `registerTool`
   infers `params` from the schemas without `unknown` errors (`tsc --noEmit`
