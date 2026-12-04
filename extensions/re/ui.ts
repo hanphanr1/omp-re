@@ -187,11 +187,33 @@ interface SelectItem {
 	description?: string;
 }
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function sanitizeSingleLine(text: string): string {
 	return replaceTabs(text)
 		.replace(/[\r\n]+/g, " ")
 		.replace(/\s+/g, " ")
 		.trim();
+}
+
+/** Strip C0/DEL/C1 control characters while preserving all printable ASCII and Unicode text. */
+function sanitizeFilterText(text: string): string {
+	return text.replace(/[\x00-\x1f\x7f-\x9f]/g, "");
+}
+
+function printableFilterText(key: KeyEvent): string | undefined {
+	if (!key.text) return undefined;
+	const cleaned = sanitizeFilterText(key.text);
+	return cleaned.length > 0 ? cleaned : undefined;
+}
+
+/** Remove the final extended grapheme cluster (handles surrogate pairs, ZWJ emoji, combining marks). */
+function dropLastGrapheme(text: string): string {
+	let lastIndex = 0;
+	for (const seg of graphemeSegmenter.segment(text)) {
+		lastIndex = seg.index;
+	}
+	return text.slice(0, lastIndex);
 }
 
 interface PickerOptions {
@@ -298,13 +320,13 @@ function makePickerPanel(theme: ExtensionTheme, keybindings: KeybindingsManager,
 				opts.done(undefined);
 				return true;
 			}
-			if (key.id === "backspace") {
+			if (key.id === "backspace" || keybindings.matches(key, "tui.editor.deleteCharBackward")) {
 				if (filter() !== "") {
-					setFilterText(filter().slice(0, -1));
+					setFilterText(dropLastGrapheme(filter()));
 				}
 				return true;
 			}
-			if (keybindings.matches(key, "tui.select.confirm") || key.id === "enter") {
+			if (keybindings.matches(key, "tui.select.confirm")) {
 				if (selected && !choosing) {
 					choosing = true;
 					void Promise.resolve(opts.onChoose?.(selected))
@@ -315,6 +337,11 @@ function makePickerPanel(theme: ExtensionTheme, keybindings: KeybindingsManager,
 							choosing = false;
 						});
 				}
+				return true;
+			}
+			const typed = printableFilterText(key);
+			if (typed !== undefined) {
+				setFilterText(filter() + typed);
 				return true;
 			}
 			if (keybindings.matches(key, "tui.select.up")) {
@@ -349,14 +376,10 @@ function makePickerPanel(theme: ExtensionTheme, keybindings: KeybindingsManager,
 				if (filtered.length > 0) selectedIndex.set(filtered.length - 1);
 				return true;
 			}
-			if (key.text && key.text.length === 1 && key.text >= " " && key.text <= "~") {
-				setFilterText(filter() + key.text);
-				return true;
-			}
 			return true;
 		},
 		onPaste(paste: PasteEvent): boolean {
-			const cleaned = paste.text.replace(/[^\x20-\x7e]/g, "");
+			const cleaned = sanitizeFilterText(paste.text);
 			if (cleaned.length > 0) {
 				setFilterText(filter() + cleaned);
 			}
