@@ -1,7 +1,7 @@
 {
-  "name": "unit221b",
-  "owner": { "name": "Unit 221B" },
-  "metadata": { "description": "Unit 221B tooling for omp" },
+  "name": "hanphanr1",
+  "owner": { "name": "hanphanr1 (fork of Unit 221B omp-re)" },
+  "metadata": { "description": "Reverse-engineering plugin fork for omp >= 19.4 (upstream: Unit 221B omp-re)" },
   "plugins": [
     {
       "name": "omp-re",

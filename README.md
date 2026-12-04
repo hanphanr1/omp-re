@@ -20,18 +20,17 @@ let it claim more than that.
 
 **Requires `omp >= 19.4.0`.** This fork (`hanphanr1/omp-re`, v0.2.0+) ports
 [Lance James / Unit 221B's upstream `omp-re`](https://github.com/lancejames221b/omp-re)
-(MIT) to omp 19.4's reactive `@oh-my-pi/pi-tui` UI API. For omp <= 19.1, use
-upstream `v0.1.2`.
+(MIT) to omp 19.4's reactive `@oh-my-pi/pi-tui` UI API. Its marketplace name
+is `hanphanr1` so it installs side-by-side without clashing with the upstream
+`unit221b` marketplace.
 
 ```bash
+omp plugin uninstall omp-re@unit221b   # if previously installed from upstream
 omp plugin marketplace add hanphanr1/omp-re
-omp plugin install omp-re@unit221b
+omp plugin install omp-re@hanphanr1
 ```
 
-`unit221b` is the *marketplace catalog name* declared inside
-`.omp-plugin/marketplace.json` (kept from upstream) — it is independent of the
-`hanphanr1` GitHub owner, so the two identifiers being different is expected,
-not a typo.
+For `omp <= 19.1`, use upstream v0.1.2 (`omp plugin marketplace add lancejames221b/omp-re && omp plugin install omp-re@unit221b`).
 
 To develop against a local checkout instead of installing as a plugin, point
 omp at the extension directory directly:

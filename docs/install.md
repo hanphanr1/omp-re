@@ -88,16 +88,27 @@ either way.
 
 **Requires `omp >= 19.4.0`.** This fork (`hanphanr1/omp-re`, v0.2.0+) ports
 [Lance James / Unit 221B's upstream `omp-re`](https://github.com/lancejames221b/omp-re)
-(MIT) to omp 19.4's reactive `@oh-my-pi/pi-tui` UI API. For omp <= 19.1, use
-upstream `v0.1.2`.
+(MIT) to omp 19.4's reactive `@oh-my-pi/pi-tui` UI API. Its marketplace name
+is `hanphanr1` so it can coexist beside the upstream `unit221b` marketplace
+without a name clash.
+
+If you previously installed upstream `omp-re@unit221b`, uninstall it first so
+both plugins do not register the same tools/commands:
 
 ```bash
+omp plugin uninstall omp-re@unit221b   # if upgrading from upstream
 omp plugin marketplace add hanphanr1/omp-re
+omp plugin install omp-re@hanphanr1
+```
+
+Original upstream install (for `omp <= 19.1`, v0.1.2, by Lance James / Unit 221B):
+
+```bash
+omp plugin marketplace add lancejames221b/omp-re
 omp plugin install omp-re@unit221b
 ```
 
-See the [README](../README.md#install) for the dev-load alternative and the
-marketplace-name-vs-GitHub-owner distinction.
+See the [README](../README.md#install) for the dev-load alternative.
 
 ## Verify the full stack
 
