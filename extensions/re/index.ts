@@ -6,7 +6,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
 import { assertR2Available, resolveBinaryPath } from "./r2.ts";
-import { getState, openR2, shutdownState } from "./state.ts";
+import { assertSessionActive, getState, openR2, shutdownState, type SpawnR2 } from "./state.ts";
 import { registerReadTools } from "./tools-read.ts";
 import { registerMutateTools, undoLastAnnotation } from "./tools-mutate.ts";
 import { registerTriageTools } from "./tools-triage.ts";
@@ -16,12 +16,24 @@ import { registerUI, refreshStatusBand, findEvidence, showEvidencePanel, showFun
 import { writeReport } from "./report.ts";
 import { textResult } from "./format.ts";
 
-/** Open a binary for the given session: resolve the path, verify r2 is on PATH, spawn a fresh R2Session, and persist the choice so a later `--continue`/`--session` reload can restore it (re.evidence/re.annotation entries are meaningless without the binary they refer to). */
-async function openBinary(pi: ExtensionAPI, ctx: ExtensionContext, inputPath: string): Promise<string> {
-	const resolved = await resolveBinaryPath(inputPath);
-	await assertR2Available();
+export interface OpenBinaryDeps {
+	resolvePath?: (inputPath: string) => Promise<string>;
+	assertR2?: () => Promise<void>;
+	spawn?: SpawnR2;
+}
+
+/** Open a binary for the given session: acquire session state before awaiting path/r2 checks so a concurrent session_shutdown is never missed, spawn a fresh R2Session, and persist the choice so a later `--continue`/`--session` reload can restore it (re.evidence/re.annotation entries are meaningless without the binary they refer to). */
+export async function openBinary(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	inputPath: string,
+	deps: OpenBinaryDeps = {},
+): Promise<string> {
 	const state = getState(ctx);
-	await openR2(state, resolved);
+	assertSessionActive(state);
+	const resolved = await (deps.resolvePath ?? resolveBinaryPath)(inputPath);
+	await (deps.assertR2 ?? assertR2Available)();
+	await openR2(state, resolved, deps.spawn);
 	// Two writes, deliberately: appendEntry persists a CustomEntry for lastRecordedBinaryPath()
 	// to scan on a later --continue (never sent to the LLM); sendMessage is what actually feeds
 	// the "re.binary" renderer below, since registerMessageRenderer only fires for role:"custom"

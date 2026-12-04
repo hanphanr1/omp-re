@@ -28,6 +28,7 @@ interface SpawnControl {
 }
 
 const sessions = new Map<string, ReSessionState>();
+const shutdownSessions = new Set<string>();
 const controls = new WeakMap<ReSessionState, SpawnControl>();
 
 function controlOf(state: ReSessionState): SpawnControl {
@@ -55,6 +56,11 @@ function newState(sessionId: string): ReSessionState {
 
 export function getState(ctx: ExtensionContext): ReSessionState {
 	const sessionId = ctx.sessionManager.getSessionId();
+	if (shutdownSessions.has(sessionId)) {
+		const disposed = newState(sessionId);
+		controlOf(disposed).disposed = true;
+		return disposed;
+	}
 	let state = sessions.get(sessionId);
 	if (!state) {
 		state = newState(sessionId);
@@ -63,8 +69,9 @@ export function getState(ctx: ExtensionContext): ReSessionState {
 	return state;
 }
 
-/** Idempotent teardown for session_shutdown: closes the r2 process, invalidates any in-flight spawn, and drops the state entry. */
+/** Idempotent teardown for session_shutdown: records the session as permanently shut down, closes the r2 process, invalidates any in-flight spawn, and drops the state entry. */
 export function shutdownState(sessionId: string): void {
+	shutdownSessions.add(sessionId);
 	const state = sessions.get(sessionId);
 	if (!state) return;
 	const ctrl = controlOf(state);
@@ -73,6 +80,12 @@ export function shutdownState(sessionId: string): void {
 	state.r2?.close();
 	state.r2 = null;
 	sessions.delete(sessionId);
+}
+
+export function assertSessionActive(state: ReSessionState): void {
+	if (controlOf(state).disposed) {
+		throw new Error("omp-re: session has been shut down");
+	}
 }
 
 export function requireBinary(state: ReSessionState): string {

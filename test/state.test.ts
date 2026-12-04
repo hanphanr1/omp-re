@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { zod, type ExtensionAPI, type ExtensionContext, type ToolDefinition } from "@oh-my-pi/pi-coding-agent";
+import initExtension, { openBinary } from "../extensions/re/index.ts";
 import type { R2Session } from "../extensions/re/r2.ts";
 import { ensureR2, getState, openR2, shutdownState, type SpawnR2 } from "../extensions/re/state.ts";
 
@@ -137,5 +138,114 @@ describe("session R2Session spawn serialization and leak prevention", () => {
 		// Subsequent calls on the shut-down state reject without spawning.
 		await expect(ensureR2(state, fakeSpawn)).rejects.toThrow("shut down");
 		expect(spawned).toHaveLength(1);
+	});
+
+	test("getState cannot resurrect a disposed session (lazy ensureR2 path)", async () => {
+		const sessionId = "state-test-no-resurrect";
+		const ctx = fakeCtx(sessionId);
+
+		// Shutdown even before getState() was ever called for this session.
+		shutdownState(sessionId);
+
+		const state = getState(ctx);
+		state.binaryPath = "/bin/ls";
+
+		let spawnCalls = 0;
+		const fakeSpawn: SpawnR2 = async (_r2Path, bin) => {
+			spawnCalls += 1;
+			return makeFakeR2(spawnCalls, bin).session;
+		};
+
+		await expect(ensureR2(state, fakeSpawn)).rejects.toThrow("shut down");
+		await expect(openR2(state, "/bin/ls", fakeSpawn)).rejects.toThrow("shut down");
+		expect(spawnCalls).toBe(0);
+	});
+
+	test("shutdown while openBinary is validating path or r2 availability returns error and leaves 0 live sessions", async () => {
+		for (const phase of ["resolvePath", "assertR2"] as const) {
+			const sessionId = `state-test-shutdown-during-${phase}`;
+			const gate = Promise.withResolvers<void>();
+			let spawnCalls = 0;
+			let appended = 0;
+			let sent = 0;
+
+			const pi = {
+				appendEntry: () => {
+					appended += 1;
+				},
+				sendMessage: () => {
+					sent += 1;
+				},
+			} as unknown as ExtensionAPI;
+
+			const ctx = {
+				ui: { setWidget: () => {}, notify: () => {} },
+				sessionManager: { getSessionId: () => sessionId, getEntries: () => [] },
+			} as unknown as ExtensionContext;
+
+			const openPromise = openBinary(pi, ctx, "/bin/ls", {
+				resolvePath: async (p) => {
+					if (phase === "resolvePath") await gate.promise;
+					return p;
+				},
+				assertR2: async () => {
+					if (phase === "assertR2") await gate.promise;
+				},
+				spawn: async (_r2Path, bin) => {
+					spawnCalls += 1;
+					return makeFakeR2(spawnCalls, bin).session;
+				},
+			});
+
+			// Let openBinary reach the delayed validation step, then fire shutdownState.
+			await Promise.resolve();
+			shutdownState(sessionId);
+			gate.resolve();
+
+			await expect(openPromise).rejects.toThrow("shut down");
+			expect(spawnCalls).toBe(0);
+			expect(appended).toBe(0);
+			expect(sent).toBe(0);
+			expect(getState(ctx).r2).toBeNull();
+		}
+	});
+
+	test("open_binary tool returns isError and spawns 0 sessions when session_shutdown already fired", async () => {
+		const sessionId = "state-test-tool-after-shutdown";
+		const tools = new Map<string, ToolDefinition<any, any>>();
+		const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>();
+
+		const pi = {
+			zod,
+			registerMessageRenderer: () => {},
+			registerTool: (def: ToolDefinition<any, any>) => tools.set(def.name, def),
+			registerFlag: () => {},
+			registerCommand: () => {},
+			registerShortcut: () => {},
+			on: (event: string, fn: (...args: unknown[]) => unknown) => {
+				const list = handlers.get(event) ?? [];
+				list.push(fn);
+				handlers.set(event, list);
+			},
+			appendEntry: () => {},
+			sendMessage: () => {},
+		} as unknown as ExtensionAPI;
+
+		await initExtension(pi);
+		const ctx = {
+			ui: { setWidget: () => {}, notify: () => {} },
+			sessionManager: { getSessionId: () => sessionId, getEntries: () => [] },
+		} as unknown as ExtensionContext;
+
+		for (const fn of handlers.get("session_shutdown") ?? []) {
+			await fn({}, ctx);
+		}
+
+		const openTool = tools.get("open_binary")!;
+		const result = await openTool.execute("call-1", { path: "/bin/sh" }, undefined, undefined, ctx);
+		expect((result as { isError?: boolean }).isError).toBe(true);
+		const block = result.content[0];
+		expect(block?.type === "text" ? block.text : "").toContain("shut down");
+		expect(getState(ctx).r2).toBeNull();
 	});
 });
