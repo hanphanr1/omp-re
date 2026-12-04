@@ -4,7 +4,7 @@
  * file here is a plain module imported below, never a separate extension.
  */
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { Text } from "@oh-my-pi/pi-tui";
+import { wrap } from "@oh-my-pi/pi-tui/text/width";
 import { R2Session, assertR2Available, resolveBinaryPath, resolveR2Path } from "./r2.ts";
 import { getState, shutdownState } from "./state.ts";
 import { registerReadTools } from "./tools-read.ts";
@@ -48,7 +48,10 @@ function lastRecordedBinaryPath(ctx: ExtensionContext): string | undefined {
 export default async function (pi: ExtensionAPI) {
 	pi.registerMessageRenderer<{ path?: string }>("re.binary", (message, _options, theme) => {
 		const path = message.details?.path;
-		return new Text(theme.fg("accent", `[re: opened ${typeof path === "string" ? path : "?"}]`), 0, 0);
+		const line = theme.fg("accent", `[re: opened ${typeof path === "string" ? path : "?"}]`);
+		return {
+			render: (width: number) => wrap(line, width),
+		};
 	});
 
 	registerReadTools(pi);
