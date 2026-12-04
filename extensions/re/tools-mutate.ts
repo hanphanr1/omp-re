@@ -110,17 +110,18 @@ function mutateContent(name: string, result: MutateResult): AgentToolResult<{ ea
 export function registerMutateTools(pi: ExtensionAPI): void {
 	const z = pi.zod;
 
+	const renameFunctionParams = z.object({
+		addr: z.string().describe("Function address or name."),
+		new: z.string().describe("New function name."),
+	});
 	pi.registerTool({
 		name: "rename_function",
 		label: "Rename Function",
 		description: "Rename a function at the given address, verifying the rename actually landed before reporting success.",
 		approval: "write",
 		loadMode: "essential",
-		parameters: z.object({
-			addr: z.string().describe("Function address or name."),
-			new: z.string().describe("New function name."),
-		}),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: renameFunctionParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const addr = validateAddr(params.addr);
 			const newName = validateIdent("new", params.new);
@@ -144,18 +145,19 @@ export function registerMutateTools(pi: ExtensionAPI): void {
 		},
 	});
 
+	const renameVariableParams = z.object({
+		addr: z.string().describe("Function address or name."),
+		old: z.string().describe("Current variable name."),
+		new: z.string().describe("New variable name."),
+	});
 	pi.registerTool({
 		name: "rename_variable",
 		label: "Rename Variable",
 		description: "Rename a local variable within a function, verifying the rename actually landed before reporting success.",
 		approval: "write",
 		loadMode: "essential",
-		parameters: z.object({
-			addr: z.string().describe("Function address or name."),
-			old: z.string().describe("Current variable name."),
-			new: z.string().describe("New variable name."),
-		}),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: renameVariableParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const addr = validateAddr(params.addr);
 			const oldName = validateIdent("old", params.old);
@@ -181,17 +183,18 @@ export function registerMutateTools(pi: ExtensionAPI): void {
 		},
 	});
 
+	const setCommentParams = z.object({
+		addr: z.string().describe("Address to comment."),
+		text: z.string().describe("Comment text; empty string clears the comment."),
+	});
 	pi.registerTool({
 		name: "set_comment",
 		label: "Set Comment",
 		description: "Set (or clear, with empty text) a comment at the given address, verifying it actually landed before reporting success.",
 		approval: "write",
 		loadMode: "essential",
-		parameters: z.object({
-			addr: z.string().describe("Address to comment."),
-			text: z.string().describe("Comment text; empty string clears the comment."),
-		}),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: setCommentParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const addr = validateAddr(params.addr);
 			const text = validateText(params.text);
@@ -218,17 +221,18 @@ export function registerMutateTools(pi: ExtensionAPI): void {
 		},
 	});
 
+	const setPrototypeParams = z.object({
+		addr: z.string().describe("Function address or name."),
+		sig: z.string().describe("New C-style prototype/signature."),
+	});
 	pi.registerTool({
 		name: "set_prototype",
 		label: "Set Prototype",
 		description: "Set a function's type signature/prototype, verifying it actually landed before reporting success.",
 		approval: "write",
 		loadMode: "essential",
-		parameters: z.object({
-			addr: z.string().describe("Function address or name."),
-			sig: z.string().describe("New C-style prototype/signature."),
-		}),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: setPrototypeParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const addr = validateAddr(params.addr);
 			const sig = validateTypeLike("sig", params.sig);
@@ -254,18 +258,19 @@ export function registerMutateTools(pi: ExtensionAPI): void {
 		},
 	});
 
+	const setVariableTypeParams = z.object({
+		addr: z.string().describe("Function address or name."),
+		var: z.string().describe("Variable name."),
+		type: z.string().describe("New C-style type."),
+	});
 	pi.registerTool({
 		name: "set_variable_type",
 		label: "Set Variable Type",
 		description: "Set a local variable's type, verifying it actually landed before reporting success.",
 		approval: "write",
 		loadMode: "essential",
-		parameters: z.object({
-			addr: z.string().describe("Function address or name."),
-			var: z.string().describe("Variable name."),
-			type: z.string().describe("New C-style type."),
-		}),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: setVariableTypeParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const addr = validateAddr(params.addr);
 			const varName = validateIdent("var", params.var);

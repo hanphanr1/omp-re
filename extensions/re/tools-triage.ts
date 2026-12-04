@@ -152,7 +152,7 @@ export async function registerTriageTools(pi: ExtensionAPI): Promise<void> {
 			approval: "exec",
 			loadMode: "essential",
 			parameters: z.object({}),
-			async execute(_id, _params, _signal, _onUpdate, ctx) {
+			execute: async (_id, _params, _signal, _onUpdate, ctx) => {
 				const file = await resolveExistingFile("file", requireBinary(getState(ctx)));
 				const result = await pi.exec(def.bin, ["-j", file], { timeout: def.timeoutMs });
 				// Exit code is advisory, not failure: capa signals "no matches" with a non-zero exit.
@@ -177,16 +177,17 @@ export async function registerTriageTools(pi: ExtensionAPI): Promise<void> {
 	}
 
 	if (yaraAvailable) {
+		const yaraParams = z.object({
+			rules_path: z.string().describe("Path to a YARA rules file."),
+		});
 		pi.registerTool({
 			name: "triage_yara",
 			label: "Triage: yara",
 			description: "Scan the binary with user-supplied YARA rules.",
 			approval: "exec",
 			loadMode: "essential",
-			parameters: z.object({
-				rules_path: z.string().describe("Path to a YARA rules file."),
-			}),
-			async execute(_id, params, _signal, _onUpdate, ctx) {
+			parameters: yaraParams,
+			execute: async (_id, params, _signal, _onUpdate, ctx) => {
 				if (params.rules_path.trim() === "") {
 					throw new Error("omp-re: yara: rules_path argument is required (no default ruleset ships)");
 				}

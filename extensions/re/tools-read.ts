@@ -186,14 +186,29 @@ export function registerReadTools(pi: ExtensionAPI): void {
 		limit: z.number().int().optional().describe(`Max results to return (default ${DEFAULT_LIMIT}, capped at ${MAX_LIMIT}).`),
 	};
 
+	const offsetLimitParams = z.object(offsetLimit);
+	const searchFunctionsParams = z.object({
+		query: z.string().describe("Substring to match against function names."),
+		...offsetLimit,
+	});
+	const targetParams = z.object({
+		target: z.string().describe("Function name or address (e.g. sym.main, 0x1000)."),
+	});
+	const addrParams = z.object({ addr: z.string().describe("Function address or name.") });
+	const listStringsParams = z.object({
+		...offsetLimit,
+		filter: z.string().optional().describe("Only include strings containing this substring."),
+	});
+	const emptyParams = z.object({});
+
 	pi.registerTool({
 		name: "list_functions",
 		label: "List Functions",
 		description: "List all functions detected in the open binary.",
 		approval: "read",
 		loadMode: "essential",
-		parameters: z.object(offsetLimit),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: offsetLimitParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const fns = (await r2.cmdj<R2Func[]>("aflj")) ?? [];
 			const { page, total } = paginate(fns, params.offset, params.limit);
@@ -207,11 +222,8 @@ export function registerReadTools(pi: ExtensionAPI): void {
 		description: "Search functions in the open binary by substring match on name.",
 		approval: "read",
 		loadMode: "essential",
-		parameters: z.object({
-			query: z.string().describe("Substring to match against function names."),
-			...offsetLimit,
-		}),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: searchFunctionsParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const fns = (await r2.cmdj<R2Func[]>("aflj")) ?? [];
 			const filtered = fns.filter((fn) => fn.name.includes(params.query));
@@ -229,10 +241,8 @@ export function registerReadTools(pi: ExtensionAPI): void {
 		description: "Get detailed info for a single function by name or address.",
 		approval: "read",
 		loadMode: "essential",
-		parameters: z.object({
-			target: z.string().describe("Function name or address (e.g. sym.main, 0x1000)."),
-		}),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: targetParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const target = validateAddr(params.target);
 			const fns = (await r2.cmdj<R2FuncInfo[]>(`afij @ ${target}`)) ?? [];
@@ -252,8 +262,8 @@ export function registerReadTools(pi: ExtensionAPI): void {
 			"Decompile a function to pseudo-C, preferring a real decompiler plugin (r2ghidra's pdg or r2dec's pdd) when one is loaded. Falls back to r2's native pdc — register-level pseudo-C, not a real decompile — when no plugin is available, and flags that fallback in the output.",
 		approval: "read",
 		loadMode: "essential",
-		parameters: z.object({ addr: z.string().describe("Function address or name.") }),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: addrParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const addr = validateAddr(params.addr);
 			const ea = eaFromOffset(await resolveNumericAddr(r2, addr));
@@ -276,8 +286,8 @@ export function registerReadTools(pi: ExtensionAPI): void {
 			"Disassemble a function to annotated instructions: comments, flags/labels, and cross-references are folded in where pdfj reports them.",
 		approval: "read",
 		loadMode: "essential",
-		parameters: z.object({ addr: z.string().describe("Function address or name.") }),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: addrParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const addr = validateAddr(params.addr);
 			const ea = eaFromOffset(await resolveNumericAddr(r2, addr));
@@ -300,7 +310,7 @@ export function registerReadTools(pi: ExtensionAPI): void {
 		approval: "read",
 		loadMode: "essential",
 		parameters: xrefParams,
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const addr = validateAddr(params.addr);
 			const xrefs = (await r2.cmdj<R2Xref[]>(`axtj @ ${addr}`)) ?? [];
@@ -316,7 +326,7 @@ export function registerReadTools(pi: ExtensionAPI): void {
 		approval: "read",
 		loadMode: "essential",
 		parameters: xrefParams,
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const addr = validateAddr(params.addr);
 			const xrefs = (await r2.cmdj<R2Xref[]>(`axfj @ ${addr}`)) ?? [];
@@ -331,8 +341,8 @@ export function registerReadTools(pi: ExtensionAPI): void {
 		description: "List imported symbols in the open binary.",
 		approval: "read",
 		loadMode: "essential",
-		parameters: z.object(offsetLimit),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: offsetLimitParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const items = (await r2.cmdj<R2Import[]>("iij")) ?? [];
 			const { page, total } = paginate(items, params.offset, params.limit);
@@ -346,8 +356,8 @@ export function registerReadTools(pi: ExtensionAPI): void {
 		description: "List exported symbols in the open binary.",
 		approval: "read",
 		loadMode: "essential",
-		parameters: z.object(offsetLimit),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: offsetLimitParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const items = (await r2.cmdj<R2Export[]>("iEj")) ?? [];
 			const { page, total } = paginate(items, params.offset, params.limit);
@@ -361,11 +371,8 @@ export function registerReadTools(pi: ExtensionAPI): void {
 		description: "List strings found in the open binary, optionally filtered by substring.",
 		approval: "read",
 		loadMode: "essential",
-		parameters: z.object({
-			...offsetLimit,
-			filter: z.string().optional().describe("Only include strings containing this substring."),
-		}),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: listStringsParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const items = (await r2.cmdj<R2String[]>("izj")) ?? [];
 			const filtered = params.filter ? items.filter((s) => s.string.includes(params.filter as string)) : items;
@@ -380,8 +387,8 @@ export function registerReadTools(pi: ExtensionAPI): void {
 		description: "List memory segments/sections in the open binary.",
 		approval: "read",
 		loadMode: "essential",
-		parameters: z.object(offsetLimit),
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		parameters: offsetLimitParams,
+		execute: async (_id, params, _signal, _onUpdate, ctx) => {
 			const r2 = await ensureR2(getState(ctx));
 			const items = (await r2.cmdj<R2Segment[]>("iSj")) ?? [];
 			const { page, total } = paginate(items, params.offset, params.limit);
@@ -395,8 +402,8 @@ export function registerReadTools(pi: ExtensionAPI): void {
 		description: "Compute SHA-256, SHA-1, and MD5 digests of the session's bound binary.",
 		approval: "read",
 		loadMode: "essential",
-		parameters: z.object({}),
-		async execute(_id, _params, _signal, _onUpdate, ctx) {
+		parameters: emptyParams,
+		execute: async (_id, _params, _signal, _onUpdate, ctx) => {
 			const binaryPath = requireBinary(getState(ctx));
 			const digest = await hashFile(binaryPath);
 			const text = `sha256=${digest.sha256}\nsha1=${digest.sha1}\nmd5=${digest.md5}\nsize=${digest.size}`;
