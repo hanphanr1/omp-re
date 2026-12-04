@@ -7,17 +7,19 @@
  * primitive for extensions, so the band is the only status surface.
  */
 import { basename } from "node:path";
-import { getSymbolTheme, type CustomEntry, type ExtensionAPI, type ExtensionContext, type Theme } from "@oh-my-pi/pi-coding-agent";
-import {
-	matchesKey,
-	SelectList,
-	truncateToWidth,
-	type Component,
-	type KeybindingsManager,
-	type SelectItem,
-	type SelectListTheme,
-	type TUI,
-} from "@oh-my-pi/pi-tui";
+import type {
+	CustomEntry,
+	ExtensionAPI,
+	ExtensionContext,
+	ExtensionRender,
+	ExtensionRows,
+	ExtensionTheme,
+	ExtensionUiFactory,
+	ExtensionUiHost,
+	KeybindingsManager,
+} from "@oh-my-pi/pi-coding-agent";
+import { batch, type KeyEvent, type PasteEvent, signal, UiNode } from "@oh-my-pi/pi-tui";
+import { replaceTabs, spaces, truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { DISASM_ONLY_PREFIX, decompileAt } from "./decompile.ts";
 import { addrOf, eaFromOffset, type R2Session } from "./r2.ts";
 import { getState } from "./state.ts";
@@ -141,22 +143,21 @@ function formatSize(bytes: number): string {
 	return `${value.toFixed(1).replace(/\.0$/, "")}${units[unitIndex]}`;
 }
 
-function renderBand(f: BinaryFacts, theme: Theme, width: number): string[] {
+function renderBand(f: BinaryFacts, theme: ExtensionTheme, width: number): string[] {
 	const info = [f.format, f.arch, f.os].filter(Boolean).join(" ");
 	const groups = [f.name, info, f.entry ? `entry ${f.entry}` : null, f.size != null ? formatSize(f.size) : null].filter(Boolean);
 	const line1 = theme.fg("accent", groups.join("  "));
 	const metrics = [`${f.fnCount} fn`, `${f.findings} findings`, `${f.evidence} evidence`].join(" \u00b7 ");
 	const line2 = theme.fg("muted", metrics);
-	return [truncateToWidth(line1, width), truncateToWidth(line2, width)];
+	return [truncate(line1, width), truncate(line2, width)];
 }
 
-/** The widget factory closes over one already-computed BinaryFacts snapshot; render() never re-fetches, so it stays a pure, synchronous presenter as the Component contract requires. */
-function makeHud(facts: BinaryFacts): (tui: TUI, theme: Theme) => Component {
-	return (_tui: TUI, theme: Theme) => ({
+/** The widget factory closes over one already-computed BinaryFacts snapshot; render() never re-fetches, so it stays a pure, synchronous presenter as the rows contract requires. */
+function makeHud(facts: BinaryFacts): ExtensionUiFactory {
+	return (_ui: ExtensionUiHost, theme: ExtensionTheme): ExtensionRows => ({
 		render(width: number): string[] {
 			return renderBand(facts, theme, width);
 		},
-		invalidate() {},
 	});
 }
 
@@ -176,16 +177,21 @@ export async function refreshStatusBand(ctx: ExtensionContext): Promise<void> {
 
 const MAX_VISIBLE_ROWS = 12;
 const DEFAULT_HINT = "enter select \u00b7 esc close";
+const PRIMARY_COLUMN_WIDTH = 32;
+const PRIMARY_COLUMN_GAP = 2;
+const MIN_DESCRIPTION_WIDTH = 10;
 
-function selectListTheme(theme: Theme): SelectListTheme {
-	return {
-		selectedPrefix: (t) => theme.fg("accent", t),
-		selectedText: (t) => theme.fg("accent", t),
-		description: (t) => theme.fg("dim", t),
-		scrollInfo: (t) => theme.fg("dim", t),
-		noMatch: (t) => theme.fg("muted", t),
-		symbols: getSymbolTheme(),
-	};
+interface SelectItem {
+	value: string;
+	label: string;
+	description?: string;
+}
+
+function sanitizeSingleLine(text: string): string {
+	return replaceTabs(text)
+		.replace(/[\r\n]+/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
 }
 
 interface PickerOptions {
@@ -193,66 +199,170 @@ interface PickerOptions {
 	items: SelectItem[];
 	/** Invoked on Enter. Return "close" to dismiss the panel, "keep" to leave it open. */
 	onChoose?: (item: SelectItem) => "close" | "keep" | Promise<"close" | "keep">;
-	/** Extra key handling, tried before the SelectList. Return true if consumed. */
-	onKey?: (data: string, selected: SelectItem | null) => boolean;
+	/** Extra key handling, tried before the picker's own bindings. Return true if consumed. */
+	onKey?: (key: KeyEvent, selected: SelectItem | null) => boolean;
 	/** Right-hand hint text, e.g. "enter open \u00b7 x xrefs \u00b7 esc back". */
 	hint?: string;
 	done: (result: undefined) => void;
 }
 
-/** A scrollable, filterable list: SelectList plus an externally-driven text filter that matches on `label`
- * (not `value` — SelectList's built-in setFilter matches value by prefix, which is useless when value is an
- * address). Rebuilds the SelectList on each filter change since it exposes no setItems. */
-function makePickerPanel(theme: Theme, opts: PickerOptions): Component {
-	const allItems = opts.items;
-	let filter = "";
-	let selectList = buildSelectList();
+function renderPickerItem(item: SelectItem, isSelected: boolean, width: number, theme: ExtensionTheme): string {
+	const cursor = theme.symbols.symbol("nav.cursor") || ">";
+	const prefix = isSelected ? `${cursor} ` : spaces(visibleWidth(cursor) + 1);
+	const prefixWidth = visibleWidth(prefix);
+	const label = sanitizeSingleLine(item.label || item.value);
+	const desc = item.description ? sanitizeSingleLine(item.description) : undefined;
 
-	function buildSelectList(): SelectList {
-		const filtered = filter !== ""
-			? allItems.filter((item) => item.label.toLowerCase().includes(filter.toLowerCase()))
-			: allItems;
-		const sl = new SelectList(filtered, MAX_VISIBLE_ROWS, selectListTheme(theme));
-		sl.onSelect = async (item) => {
-			if ((await opts.onChoose?.(item)) !== "keep") opts.done(undefined);
-		};
-		sl.onCancel = () => opts.done(undefined);
-		return sl;
+	if (desc && width > 40) {
+		const colWidth = Math.max(1, Math.min(PRIMARY_COLUMN_WIDTH, width - prefixWidth - 4));
+		const maxPrimary = Math.max(1, colWidth - PRIMARY_COLUMN_GAP);
+		const primary = truncate(label, maxPrimary, "");
+		const gap = spaces(Math.max(1, colWidth - visibleWidth(primary)));
+		const remWidth = width - prefixWidth - visibleWidth(primary) - gap.length - 2;
+		if (remWidth > MIN_DESCRIPTION_WIDTH) {
+			const truncatedDesc = truncate(desc, remWidth, "");
+			if (isSelected) {
+				return theme.fg("accent", `${prefix}${primary}${gap}${truncatedDesc}`);
+			}
+			return `${prefix}${primary}${theme.fg("dim", `${gap}${truncatedDesc}`)}`;
+		}
 	}
 
-	return {
-		render(width: number): string[] {
-			const filterLine = filter !== "" ? `${theme.fg("dim", "/")}${filter}` : theme.fg("dim", "(type to filter)");
-			const lines = [theme.fg("accent", opts.title), filterLine, ...selectList.render(width), theme.fg("dim", opts.hint ?? DEFAULT_HINT)];
-			return lines.map((l) => truncateToWidth(l, width));
+	const fallbackMax = Math.max(1, width - prefixWidth - 2);
+	const primary = truncate(label, fallbackMax, "");
+	return isSelected ? theme.fg("accent", `${prefix}${primary}`) : `${prefix}${primary}`;
+}
+
+/** A scrollable, filterable list matching on `label` substring, rendered as a reactive pi-tui canvas node. */
+function makePickerPanel(theme: ExtensionTheme, keybindings: KeybindingsManager, opts: PickerOptions): ExtensionRender {
+	const allItems = opts.items;
+	const filter = signal("");
+	const selectedIndex = signal(0);
+	let choosing = false;
+
+	function getFiltered(): SelectItem[] {
+		const q = filter();
+		return q !== "" ? allItems.filter((item) => item.label.toLowerCase().includes(q.toLowerCase())) : allItems;
+	}
+
+	function setFilterText(next: string): void {
+		batch(() => {
+			filter.set(next);
+			selectedIndex.set(0);
+		});
+	}
+
+	return new UiNode("canvas", {
+		paint(width: number): string[] {
+			const q = filter();
+			const filtered = getFiltered();
+			const filterLine = q !== "" ? `${theme.fg("dim", "/")}${q}` : theme.fg("dim", "(type to filter)");
+			const itemLines: string[] = [];
+
+			if (filtered.length === 0) {
+				const msg = q !== "" ? "No matching items" : "No items";
+				itemLines.push(theme.fg("muted", `  ${msg}`));
+			} else {
+				const sel = Math.max(0, Math.min(selectedIndex(), filtered.length - 1));
+				const half = Math.floor(MAX_VISIBLE_ROWS / 2);
+				const start = Math.max(0, Math.min(sel - half, filtered.length - MAX_VISIBLE_ROWS));
+				const end = Math.min(filtered.length, start + MAX_VISIBLE_ROWS);
+				for (let i = start; i < end; i++) {
+					itemLines.push(renderPickerItem(filtered[i]!, i === sel, width, theme));
+				}
+				if (filtered.length > MAX_VISIBLE_ROWS) {
+					itemLines.push(theme.fg("dim", `  (${sel + 1}/${filtered.length})`));
+				}
+			}
+
+			const lines = [theme.fg("accent", opts.title), filterLine, ...itemLines, theme.fg("dim", opts.hint ?? DEFAULT_HINT)];
+			return lines.map((l) => truncate(l, width));
 		},
-		handleInput(data: string) {
-			if (opts.onKey?.(data, selectList.getSelectedItem())) return;
-			if (matchesKey(data, "escape")) {
-				if (filter !== "") {
-					filter = "";
-					selectList = buildSelectList();
+		onKey(key: KeyEvent): boolean {
+			if (key.kind === "release") return false;
+			const filtered = getFiltered();
+			const sel = filtered.length > 0 ? Math.max(0, Math.min(selectedIndex(), filtered.length - 1)) : -1;
+			const selected = sel >= 0 ? filtered[sel]! : null;
+
+			if (opts.onKey?.(key, selected)) return true;
+
+			if (key.id === "escape") {
+				if (filter() !== "") {
+					setFilterText("");
 				} else {
 					opts.done(undefined);
 				}
-				return;
+				return true;
 			}
-			if (data === "\x7f" || data === "\b") {
-				filter = filter.slice(0, -1);
-				selectList = buildSelectList();
-				return;
+			if (keybindings.matches(key, "tui.select.cancel")) {
+				opts.done(undefined);
+				return true;
 			}
-			if (data.length === 1 && data >= " " && data <= "~") {
-				filter += data;
-				selectList = buildSelectList();
-				return;
+			if (key.id === "backspace") {
+				if (filter() !== "") {
+					setFilterText(filter().slice(0, -1));
+				}
+				return true;
 			}
-			selectList.handleInput(data);
+			if (keybindings.matches(key, "tui.select.confirm") || key.id === "enter") {
+				if (selected && !choosing) {
+					choosing = true;
+					void Promise.resolve(opts.onChoose?.(selected))
+						.then((res) => {
+							if (res !== "keep") opts.done(undefined);
+						})
+						.finally(() => {
+							choosing = false;
+						});
+				}
+				return true;
+			}
+			if (keybindings.matches(key, "tui.select.up")) {
+				if (filtered.length > 0) {
+					selectedIndex.set(sel <= 0 ? filtered.length - 1 : sel - 1);
+				}
+				return true;
+			}
+			if (keybindings.matches(key, "tui.select.down")) {
+				if (filtered.length > 0) {
+					selectedIndex.set(sel >= filtered.length - 1 ? 0 : sel + 1);
+				}
+				return true;
+			}
+			if (keybindings.matches(key, "tui.select.pageUp")) {
+				if (filtered.length > 0) {
+					selectedIndex.set(Math.max(0, sel - MAX_VISIBLE_ROWS));
+				}
+				return true;
+			}
+			if (keybindings.matches(key, "tui.select.pageDown")) {
+				if (filtered.length > 0) {
+					selectedIndex.set(Math.min(filtered.length - 1, sel + MAX_VISIBLE_ROWS));
+				}
+				return true;
+			}
+			if (key.id === "home") {
+				if (filtered.length > 0) selectedIndex.set(0);
+				return true;
+			}
+			if (key.id === "end") {
+				if (filtered.length > 0) selectedIndex.set(filtered.length - 1);
+				return true;
+			}
+			if (key.text && key.text.length === 1 && key.text >= " " && key.text <= "~") {
+				setFilterText(filter() + key.text);
+				return true;
+			}
+			return true;
 		},
-		invalidate() {
-			selectList.invalidate();
+		onPaste(paste: PasteEvent): boolean {
+			const cleaned = paste.text.replace(/[^\x20-\x7e]/g, "");
+			if (cleaned.length > 0) {
+				setFilterText(filter() + cleaned);
+			}
+			return true;
 		},
-	};
+	});
 }
 
 /**
@@ -266,7 +376,7 @@ async function showPanel(ctx: ExtensionContext, opts: Omit<PickerOptions, "done"
 		ctx.ui.notify(`${opts.title}\n${body}`.slice(0, 4000), "info");
 		return;
 	}
-	await ctx.ui.custom<undefined>((_tui, theme, _keybindings, done) => makePickerPanel(theme, { ...opts, done }), { overlay: true });
+	await ctx.ui.custom<undefined>((_ui, theme, keybindings, done) => makePickerPanel(theme, keybindings, { ...opts, done }), { overlay: true });
 }
 
 export async function showFunctionsPanel(ctx: ExtensionContext): Promise<void> {
@@ -316,85 +426,94 @@ interface R2XrefRow {
 type CodeViewMode = "disasm" | "decompile";
 
 /**
- * Fixed-width addressed-text viewer with a scroll offset — deliberately not SelectList, whose
- * primary/description column layout and truncation would reflow disassembly and pseudo-C alike.
+ * Fixed-width addressed-text viewer with a scroll offset — deliberately not a two-column list,
+ * whose column layout and truncation would reflow disassembly and pseudo-C alike.
  */
 function makeCodeView(opts: {
 	title: string;
 	disasmLines: string[];
 	decompileLines: string[] | null;
-	theme: Theme;
+	theme: ExtensionTheme;
 	keybindings: KeybindingsManager;
 	onToggle: () => boolean;
 	onXrefs: () => void;
 	onAsk: () => void;
 	done: (result: undefined) => void;
-}): Component {
-	let mode: CodeViewMode = "disasm";
-	let offset = 0;
+}): ExtensionRender {
+	const mode = signal<CodeViewMode>("disasm");
+	const offset = signal(0);
 
-	function clamp(): void {
-		const lines = mode === "decompile" && opts.decompileLines ? opts.decompileLines : opts.disasmLines;
+	function move(delta: number): void {
+		const lines = mode() === "decompile" && opts.decompileLines ? opts.decompileLines : opts.disasmLines;
 		const max = Math.max(0, lines.length - 1);
-		offset = Math.min(Math.max(0, offset), max);
+		offset.set(Math.min(Math.max(0, offset() + delta), max));
 	}
 
-	return {
-		render(width: number): string[] {
+	return new UiNode("canvas", {
+		paint(width: number): string[] {
 			const theme = opts.theme;
-			const lines = mode === "decompile" && opts.decompileLines ? opts.decompileLines : opts.disasmLines;
-			const window = lines.slice(offset, offset + MAX_VISIBLE_ROWS);
+			const currentMode = mode();
+			const currentOffset = offset();
+			const lines = currentMode === "decompile" && opts.decompileLines ? opts.decompileLines : opts.disasmLines;
+			const window = lines.slice(currentOffset, currentOffset + MAX_VISIBLE_ROWS);
 			const rendered = [
-				theme.fg("accent", `${opts.title} \u00b7 ${mode}`),
+				theme.fg("accent", `${opts.title} \u00b7 ${currentMode}`),
 				...(window.length > 0 ? window.map((l) => theme.fg("text", l)) : [theme.fg("dim", "(nothing to show)")]),
 				theme.fg("dim", "d decomp \u00b7 x xrefs \u00b7 a ask \u00b7 esc back"),
 			];
-			return rendered.map((l) => truncateToWidth(l, width));
+			return rendered.map((l) => truncate(l, width));
 		},
-		handleInput(data: string) {
-			if (matchesKey(data, "escape")) {
-				opts.done(undefined);
-				return;
-			}
-			if (data === "d") {
-				if (opts.onToggle()) {
-					mode = mode === "disasm" ? "decompile" : "disasm";
-					offset = 0;
-				}
-				return;
-			}
-			if (data === "x") {
-				opts.onXrefs();
-				return;
-			}
-			if (data === "a") {
-				opts.onAsk();
-				return;
-			}
+		onKey(key: KeyEvent): boolean {
+			if (key.kind === "release") return false;
 			const kb = opts.keybindings;
-			if (kb.matches(data, "tui.select.up")) {
-				offset -= 1;
-				clamp();
-				return;
+			if (key.id === "escape" || kb.matches(key, "tui.select.cancel")) {
+				opts.done(undefined);
+				return true;
 			}
-			if (kb.matches(data, "tui.select.down")) {
-				offset += 1;
-				clamp();
-				return;
+			if (key.id === "d") {
+				if (opts.onToggle()) {
+					batch(() => {
+						mode.set(mode() === "disasm" ? "decompile" : "disasm");
+						offset.set(0);
+					});
+				}
+				return true;
 			}
-			if (kb.matches(data, "tui.select.pageUp")) {
-				offset -= MAX_VISIBLE_ROWS;
-				clamp();
-				return;
+			if (key.id === "x") {
+				opts.onXrefs();
+				return true;
 			}
-			if (kb.matches(data, "tui.select.pageDown")) {
-				offset += MAX_VISIBLE_ROWS;
-				clamp();
-				return;
+			if (key.id === "a") {
+				opts.onAsk();
+				return true;
 			}
+			if (kb.matches(key, "tui.select.up")) {
+				move(-1);
+				return true;
+			}
+			if (kb.matches(key, "tui.select.down")) {
+				move(1);
+				return true;
+			}
+			if (kb.matches(key, "tui.select.pageUp")) {
+				move(-MAX_VISIBLE_ROWS);
+				return true;
+			}
+			if (kb.matches(key, "tui.select.pageDown")) {
+				move(MAX_VISIBLE_ROWS);
+				return true;
+			}
+			if (key.id === "home") {
+				offset.set(0);
+				return true;
+			}
+			if (key.id === "end") {
+				move(Number.MAX_SAFE_INTEGER);
+				return true;
+			}
+			return true;
 		},
-		invalidate() {},
-	};
+	});
 }
 
 /**
@@ -475,7 +594,7 @@ export async function showCodeView(ctx: ExtensionContext, addr: string, name?: s
 	}
 
 	await ctx.ui.custom<undefined>(
-		(_tui, theme, keybindings, done) =>
+		(_ui, theme, keybindings, done) =>
 			makeCodeView({
 				title: name ?? addr,
 				disasmLines,
