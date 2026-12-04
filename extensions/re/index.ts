@@ -182,7 +182,7 @@ export default async function (pi: ExtensionAPI) {
 			}
 
 			if (sub === "on") {
-				const all = new Set(pi.getAllTools());
+				const all = new Set(pi.getAllTools().map((t) => t.name));
 				const active = new Set(pi.getActiveTools());
 				for (const name of Object.keys(RE_ALL_TOOL_NAMES)) {
 					if (all.has(name)) active.add(name);
