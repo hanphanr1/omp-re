@@ -1,13 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import {
 	KeybindingsManager,
+	zod,
+	type ExtensionAPI,
 	type ExtensionContext,
 	type ExtensionCustomFactory,
+	type ExtensionRows,
 	type ExtensionTheme,
+	type MessageRenderer,
 } from "@oh-my-pi/pi-coding-agent";
 import { isUiNode, type KeyEvent, type UiNode } from "@oh-my-pi/pi-tui";
 import { decodeInput } from "@oh-my-pi/pi-tui/driver/input/decoder";
+import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import initExtension from "../extensions/re/index.ts";
 import { showCodeView, showEvidencePanel } from "../extensions/re/ui.ts";
 import { getState, shutdownState } from "../extensions/re/state.ts";
 import type { R2Session } from "../extensions/re/r2.ts";
@@ -268,6 +274,45 @@ describe("non-TUI (RPC / headless) text fallbacks", () => {
 			expect(notifications[0]!.message).toContain("0x401000  push rbp");
 		} finally {
 			shutdownState(sessionId);
+		}
+	});
+});
+
+describe("re.binary message renderer", () => {
+	test("expands raw tabs and never returns rows wider than width (including width=1 with wide CJK)", async () => {
+		let renderer: MessageRenderer<{ path?: string }> | undefined;
+		const pi = {
+			zod,
+			registerMessageRenderer: (type: string, fn: MessageRenderer<{ path?: string }>) => {
+				if (type === "re.binary") renderer = fn;
+			},
+			registerTool: () => {},
+			registerFlag: () => {},
+			registerCommand: () => {},
+			registerShortcut: () => {},
+			on: () => {},
+		} as unknown as ExtensionAPI;
+
+		await initExtension(pi);
+		expect(renderer).toBeDefined();
+
+		const theme = makeTestTheme();
+		const out = renderer!(
+			{ details: { path: "/tmp/a\tb/界.bin" } } as Parameters<MessageRenderer<{ path?: string }>>[0],
+			{ expanded: false },
+			theme,
+		) as ExtensionRows;
+
+		const wideRows = out.render(80);
+		expect(wideRows.every((r) => !r.includes("\t"))).toBe(true);
+		expect(stripAnsi(wideRows.join(""))).toContain("/tmp/a   b/界.bin");
+
+		for (const width of [1, 2, 10]) {
+			const rows = out.render(width);
+			for (const row of rows) {
+				expect(row.includes("\t")).toBe(false);
+				expect(visibleWidth(row)).toBeLessThanOrEqual(width);
+			}
 		}
 	});
 });

@@ -4,7 +4,7 @@
  * file here is a plain module imported below, never a separate extension.
  */
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { wrap } from "@oh-my-pi/pi-tui/text/width";
+import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
 import { assertR2Available, resolveBinaryPath } from "./r2.ts";
 import { getState, openR2, shutdownState } from "./state.ts";
 import { registerReadTools } from "./tools-read.ts";
@@ -46,9 +46,9 @@ function lastRecordedBinaryPath(ctx: ExtensionContext): string | undefined {
 export default async function (pi: ExtensionAPI) {
 	pi.registerMessageRenderer<{ path?: string }>("re.binary", (message, _options, theme) => {
 		const path = message.details?.path;
-		const line = theme.fg("accent", `[re: opened ${typeof path === "string" ? path : "?"}]`);
+		const line = replaceTabs(theme.fg("accent", `[re: opened ${typeof path === "string" ? path : "?"}]`));
 		return {
-			render: (width: number) => wrap(line, width),
+			render: (width: number) => wrap(line, width).map((row) => truncate(row, width, "")),
 		};
 	});
 
