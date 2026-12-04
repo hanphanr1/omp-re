@@ -4,6 +4,39 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [0.2.0] - 2026-12-04
+
+### Changed
+
+- **Requires `omp >= 19.4.0`** (breaking change for older omp releases; use
+  v0.1.2 on omp <= 19.1).
+- Ported the extension UI to omp 19.4's reactive `@oh-my-pi/pi-tui` API:
+  - Replaced `Text` in the `re.binary` message renderer (`extensions/re/index.ts`)
+    with a `{ render(width) }` rows object using `wrap` from
+    `@oh-my-pi/pi-tui/text/width`.
+  - Ported the `re.hud` status band widget to `ExtensionUiFactory` /
+    `ExtensionRows` with `truncate` from `@oh-my-pi/pi-tui/text/width`.
+  - Ported the filterable picker panels (functions, strings, imports,
+    evidence, xrefs) and the disassembly/decompile code viewer
+    (`extensions/re/ui.ts`) off the removed `SelectList`, `Component`,
+    `matchesKey`, `truncateToWidth`, and `getSymbolTheme` APIs to reactive
+    `UiNode("canvas", { paint, onKey, onPaste })` views using `signal`,
+    `KeybindingsManager.matches(key, action)`, `theme.symbols`, and
+    `@oh-my-pi/pi-tui/text/width`. All key bindings and headless fallbacks
+    are preserved.
+- Updated `peerDependencies` (`@oh-my-pi/pi-coding-agent`, `@oh-my-pi/pi-tui`,
+  `@oh-my-pi/pi-utils`) to `^19.4.0`, pinned `19.4.3` in `devDependencies`
+  for CI typechecking, and bumped CI Bun version to `1.4.5`.
+
+### Fixed
+
+- Fixed `/re on` in `extensions/re/index.ts` for omp 19.4's `pi.getAllTools()`
+  returning `ToolInfo[]` instead of `string[]`.
+- Hoisted Zod parameter schemas and used arrow-function `execute` handlers in
+  `tools-read.ts`, `tools-mutate.ts`, and `tools-triage.ts` so `registerTool`
+  infers `params` from the schemas without `unknown` errors (`tsc --noEmit`
+  now passes with 0 errors).
+
 ## [0.1.2] - 2026-08-04
 
 ### Changed

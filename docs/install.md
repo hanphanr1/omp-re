@@ -86,8 +86,13 @@ either way.
 
 ## Installing omp-re itself
 
+**Requires `omp >= 19.4.0`.** This fork (`hanphanr1/omp-re`, v0.2.0+) ports
+[Lance James / Unit 221B's upstream `omp-re`](https://github.com/lancejames221b/omp-re)
+(MIT) to omp 19.4's reactive `@oh-my-pi/pi-tui` UI API. For omp <= 19.1, use
+upstream `v0.1.2`.
+
 ```bash
-omp plugin marketplace add lancejames221b/omp-re
+omp plugin marketplace add hanphanr1/omp-re
 omp plugin install omp-re@unit221b
 ```
 

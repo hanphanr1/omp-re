@@ -1,8 +1,8 @@
 # omp-re
 
-[![CI](https://github.com/lancejames221b/omp-re/actions/workflows/ci.yml/badge.svg)](https://github.com/lancejames221b/omp-re/actions/workflows/ci.yml)
+[![CI](https://github.com/hanphanr1/omp-re/actions/workflows/ci.yml/badge.svg)](https://github.com/hanphanr1/omp-re/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![omp ≥ 17.2.4](https://img.shields.io/badge/omp-%E2%89%A5%2017.2.4-informational)
+![omp ≥ 19.4.0](https://img.shields.io/badge/omp-%E2%89%A5%2019.4.0-informational)
 ![radare2 6.1+](https://img.shields.io/badge/radare2-6.1%2B-informational)
 ![22 tools](https://img.shields.io/badge/tools-22-informational)
 
@@ -18,14 +18,20 @@ let it claim more than that.
 
 ## Install
 
+**Requires `omp >= 19.4.0`.** This fork (`hanphanr1/omp-re`, v0.2.0+) ports
+[Lance James / Unit 221B's upstream `omp-re`](https://github.com/lancejames221b/omp-re)
+(MIT) to omp 19.4's reactive `@oh-my-pi/pi-tui` UI API. For omp <= 19.1, use
+upstream `v0.1.2`.
+
 ```bash
-omp plugin marketplace add lancejames221b/omp-re
+omp plugin marketplace add hanphanr1/omp-re
 omp plugin install omp-re@unit221b
 ```
 
 `unit221b` is the *marketplace catalog name* declared inside
-`.omp-plugin/marketplace.json` — it is independent of the `lancejames221b`
-GitHub owner, so the two identifiers being different is expected, not a typo.
+`.omp-plugin/marketplace.json` (kept from upstream) — it is independent of the
+`hanphanr1` GitHub owner, so the two identifiers being different is expected,
+not a typo.
 
 To develop against a local checkout instead of installing as a plugin, point
 omp at the extension directory directly:
@@ -108,8 +114,8 @@ blocked, and the IOC is defanged even in the error message:
 
 | Requirement | Notes |
 | --- | --- |
-| `omp` ≥ 17.2.4 | Marketplace-installed extension modules load correctly starting at 17.2.4. |
-| `bun` | The runtime `omp` invokes plugin code with; omp ships it as a dependency, but you need it to run this repo's own `bun install`/`bun test` for local development. |
+| `omp` ≥ 19.4.0 | v0.2.0+ targets omp 19.4's reactive `@oh-my-pi/pi-tui` extension API (earlier omp releases are not supported; use upstream v0.1.2 for omp ≤ 19.1). |
+| `bun` ≥ 1.4.4 | The runtime `omp` invokes plugin code with; omp ships it as a dependency, but you need Bun ≥ 1.4.4 (CI uses 1.4.5) to run `bun install`/`bun run check`/`bun test` for local development. |
 | **radare2 — required** | Absent, `/re open` throws exactly: `omp-re: radare2 not found on PATH — install r2 (https://rada.re) or set OMPRE_R2_PATH`. Both r2 5.x (`offset`) and 6.x (`addr`) JSON field names are handled, so 5.5.0 works. **r2 6.1+ is recommended** — a real decompiler plugin (r2ghidra) can't be built against the older apt-packaged 5.5.0 (see [`docs/install.md`](docs/install.md)). |
 | **r2ghidra — optional, strongly recommended** | Without it, `decompile_function` and the code viewer's `d` key fall back to r2's native `pdc` — register-level pseudo-C, not a real decompile. Every such output is prefixed with `(disassembly only — no decompiler plugin available) `. Install with `r2pm -ci r2ghidra`. |
 | Optional triage binaries | Each is independently probed on PATH at load time and simply not registered when absent: `capa` → `triage_capa`, `floss` → `triage_floss`, `diec` → `triage_die`, `yara` → `triage_yara`. |
