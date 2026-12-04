@@ -16,10 +16,31 @@ export interface ReSessionState {
 	evidenceByAddr: Map<string, string>;
 }
 
+export type SpawnR2 = (r2Path: string, binaryPath: string) => Promise<R2Session>;
+
+interface SpawnControl {
+	generation: number;
+	disposed: boolean;
+	inFlight: {
+		generation: number;
+		promise: Promise<R2Session>;
+	} | null;
+}
+
 const sessions = new Map<string, ReSessionState>();
+const controls = new WeakMap<ReSessionState, SpawnControl>();
+
+function controlOf(state: ReSessionState): SpawnControl {
+	let ctrl = controls.get(state);
+	if (!ctrl) {
+		ctrl = { generation: 0, disposed: false, inFlight: null };
+		controls.set(state, ctrl);
+	}
+	return ctrl;
+}
 
 function newState(sessionId: string): ReSessionState {
-	return {
+	const state: ReSessionState = {
 		sessionId,
 		r2: null,
 		binaryPath: null,
@@ -28,6 +49,8 @@ function newState(sessionId: string): ReSessionState {
 		findingCount: 0,
 		evidenceByAddr: new Map(),
 	};
+	controlOf(state);
+	return state;
 }
 
 export function getState(ctx: ExtensionContext): ReSessionState {
@@ -40,11 +63,15 @@ export function getState(ctx: ExtensionContext): ReSessionState {
 	return state;
 }
 
-/** Idempotent teardown for session_shutdown: closes the r2 process and drops the state entry. */
+/** Idempotent teardown for session_shutdown: closes the r2 process, invalidates any in-flight spawn, and drops the state entry. */
 export function shutdownState(sessionId: string): void {
 	const state = sessions.get(sessionId);
 	if (!state) return;
+	const ctrl = controlOf(state);
+	ctrl.disposed = true;
+	ctrl.generation += 1;
 	state.r2?.close();
+	state.r2 = null;
 	sessions.delete(sessionId);
 }
 
@@ -55,10 +82,107 @@ export function requireBinary(state: ReSessionState): string {
 	return state.binaryPath;
 }
 
-/** Returns a live R2Session for this state, transparently respawning against the same binary if the previous process died or timed out. */
-export async function ensureR2(state: ReSessionState): Promise<R2Session> {
-	if (state.r2 && !state.r2.isClosed) return state.r2;
+/**
+ * Serialized open/replace for a session's R2Session. Supersedes any earlier open or respawn,
+ * waits for an in-flight spawn to settle before starting a new one, and closes any spawned
+ * session that resolves after being superseded or after `shutdownState`.
+ */
+export async function openR2(
+	state: ReSessionState,
+	binaryPath: string,
+	spawn: SpawnR2 = R2Session.spawn,
+): Promise<R2Session> {
+	const ctrl = controlOf(state);
+	if (ctrl.disposed) {
+		throw new Error("omp-re: session has been shut down");
+	}
+	const myGen = ++ctrl.generation;
+	state.r2?.close();
+	state.r2 = null;
+
+	const prev = ctrl.inFlight?.promise;
+	const promise = (async (): Promise<R2Session> => {
+		if (prev) {
+			await prev.catch(() => {});
+		}
+		if (ctrl.disposed || ctrl.generation !== myGen) {
+			throw new Error("omp-re: r2 open superseded or shut down");
+		}
+		const r2 = await spawn(resolveR2Path(), binaryPath);
+		if (ctrl.disposed || ctrl.generation !== myGen) {
+			r2.close();
+			throw new Error("omp-re: r2 session was superseded or shut down while spawning");
+		}
+		if (state.r2 && state.r2 !== r2 && !state.r2.isClosed) {
+			state.r2.close();
+		}
+		state.r2 = r2;
+		state.binaryPath = binaryPath;
+		return r2;
+	})();
+
+	ctrl.inFlight = { generation: myGen, promise };
+	try {
+		return await promise;
+	} finally {
+		if (ctrl.inFlight?.promise === promise) {
+			ctrl.inFlight = null;
+		}
+	}
+}
+
+/**
+ * Returns a live R2Session for this state, transparently respawning against the same binary if
+ * the previous process died or timed out. Concurrent calls share a single in-flight spawn, and
+ * any spawn resolving after replacement or shutdown is closed immediately.
+ */
+export async function ensureR2(
+	state: ReSessionState,
+	spawn: SpawnR2 = R2Session.spawn,
+): Promise<R2Session> {
+	const ctrl = controlOf(state);
+	if (ctrl.disposed) {
+		throw new Error("omp-re: session has been shut down");
+	}
+	if (ctrl.inFlight && ctrl.inFlight.generation === ctrl.generation) {
+		return ctrl.inFlight.promise;
+	}
+	if (state.r2 && !state.r2.isClosed) {
+		return state.r2;
+	}
+
 	const binaryPath = requireBinary(state);
-	state.r2 = await R2Session.spawn(resolveR2Path(), binaryPath);
-	return state.r2;
+	const myGen = ctrl.generation;
+	const prev = ctrl.inFlight?.promise;
+
+	const promise = (async (): Promise<R2Session> => {
+		if (prev) {
+			await prev.catch(() => {});
+		}
+		if (ctrl.disposed || ctrl.generation !== myGen) {
+			throw new Error("omp-re: r2 respawn superseded or shut down");
+		}
+		if (state.r2 && !state.r2.isClosed) {
+			return state.r2;
+		}
+		const r2 = await spawn(resolveR2Path(), binaryPath);
+		if (ctrl.disposed || ctrl.generation !== myGen) {
+			r2.close();
+			throw new Error("omp-re: r2 session was superseded or shut down while spawning");
+		}
+		if (state.r2 && state.r2 !== r2 && !state.r2.isClosed) {
+			state.r2.close();
+		}
+		state.r2 = r2;
+		return r2;
+	})();
+
+	ctrl.inFlight = { generation: myGen, promise };
+	try {
+		return await promise;
+	} finally {
+		if (ctrl.inFlight?.promise === promise) {
+			ctrl.inFlight = null;
+		}
+	}
 }

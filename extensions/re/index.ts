@@ -5,8 +5,8 @@
  */
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { wrap } from "@oh-my-pi/pi-tui/text/width";
-import { R2Session, assertR2Available, resolveBinaryPath, resolveR2Path } from "./r2.ts";
-import { getState, shutdownState } from "./state.ts";
+import { assertR2Available, resolveBinaryPath } from "./r2.ts";
+import { getState, openR2, shutdownState } from "./state.ts";
 import { registerReadTools } from "./tools-read.ts";
 import { registerMutateTools, undoLastAnnotation } from "./tools-mutate.ts";
 import { registerTriageTools } from "./tools-triage.ts";
@@ -21,9 +21,7 @@ async function openBinary(pi: ExtensionAPI, ctx: ExtensionContext, inputPath: st
 	const resolved = await resolveBinaryPath(inputPath);
 	await assertR2Available();
 	const state = getState(ctx);
-	state.r2?.close();
-	state.r2 = await R2Session.spawn(resolveR2Path(), resolved);
-	state.binaryPath = resolved;
+	await openR2(state, resolved);
 	// Two writes, deliberately: appendEntry persists a CustomEntry for lastRecordedBinaryPath()
 	// to scan on a later --continue (never sent to the LLM); sendMessage is what actually feeds
 	// the "re.binary" renderer below, since registerMessageRenderer only fires for role:"custom"
