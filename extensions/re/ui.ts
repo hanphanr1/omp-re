@@ -388,13 +388,16 @@ function makePickerPanel(theme: ExtensionTheme, keybindings: KeybindingsManager,
 	});
 }
 
+function supportsCustomOverlay(ctx: ExtensionContext): boolean {
+	return ctx.hasUI && ctx.mode === "tui";
+}
+
 /**
  * Overlay when the interactive TUI is available; falls back to a plain notification otherwise
- * (headless/print/RPC modes, where `ctx.ui.custom` is a no-op that would otherwise hang the
- * command indefinitely).
+ * (headless/print/RPC/ACP modes, where `ctx.ui.custom` is a no-op even when `hasUI` is true).
  */
 async function showPanel(ctx: ExtensionContext, opts: Omit<PickerOptions, "done">): Promise<void> {
-	if (!ctx.hasUI) {
+	if (!supportsCustomOverlay(ctx)) {
 		const body = opts.items.length > 0 ? opts.items.map((item) => item.label).join("\n") : "(nothing to show)";
 		ctx.ui.notify(`${opts.title}\n${body}`.slice(0, 4000), "info");
 		return;
@@ -583,7 +586,7 @@ export async function showCodeView(ctx: ExtensionContext, addr: string, name?: s
 		return;
 	}
 
-	if (!ctx.hasUI) {
+	if (!supportsCustomOverlay(ctx)) {
 		const lines = disasmLines.length > 0 ? disasmLines : (decompileLines ?? []);
 		ctx.ui.notify(`${name ?? addr}\n${lines.join("\n")}`.slice(0, 4000), "info");
 		return;

@@ -8,7 +8,9 @@ import {
 import { isUiNode, type KeyEvent, type UiNode } from "@oh-my-pi/pi-tui";
 import { decodeInput } from "@oh-my-pi/pi-tui/driver/input/decoder";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { showEvidencePanel } from "../extensions/re/ui.ts";
+import { showCodeView, showEvidencePanel } from "../extensions/re/ui.ts";
+import { getState, shutdownState } from "../extensions/re/state.ts";
+import type { R2Session } from "../extensions/re/r2.ts";
 
 function makeTestTheme(): ExtensionTheme {
 	const base = currentTheme();
@@ -188,5 +190,84 @@ describe("picker Unicode filtering, grapheme Backspace, and keybindings", () => 
 		await Promise.resolve();
 		expect(picker.notifications).toHaveLength(1);
 		expect(picker.notifications[0]!.message).toContain("third with j");
+	});
+});
+
+describe("non-TUI (RPC / headless) text fallbacks", () => {
+	test("picker falls back to notify in RPC mode even when hasUI is true", async () => {
+		const notifications: Array<{ message: string; type?: string }> = [];
+		let customCalled = false;
+
+		const ctx = {
+			mode: "rpc",
+			hasUI: true,
+			ui: {
+				notify: (message: string, type?: string) => notifications.push({ message, type }),
+				custom: async () => {
+					customCalled = true;
+					return undefined;
+				},
+			},
+			sessionManager: {
+				getSessionId: () => "omp-re-ui-rpc-picker",
+				getEntries: () => [
+					{
+						type: "custom",
+						id: "e-0",
+						customType: "re.evidence",
+						data: { id: "deadbeef1234", tool: "hash_binary", ea: "0x0", summary: "sha256=abc" },
+					},
+				],
+			},
+		} as unknown as ExtensionContext;
+
+		await showEvidencePanel(ctx);
+		expect(customCalled).toBe(false);
+		expect(notifications).toHaveLength(1);
+		expect(notifications[0]!.type).toBe("info");
+		expect(notifications[0]!.message).toContain("omp-re: evidence");
+		expect(notifications[0]!.message).toContain("[deadbeef] hash_binary @ 0x0");
+	});
+
+	test("code view falls back to notify in RPC mode even when hasUI is true", async () => {
+		const sessionId = "omp-re-ui-rpc-code";
+		const notifications: Array<{ message: string; type?: string }> = [];
+		let customCalled = false;
+
+		const ctx = {
+			mode: "rpc",
+			hasUI: true,
+			ui: {
+				notify: (message: string, type?: string) => notifications.push({ message, type }),
+				custom: async () => {
+					customCalled = true;
+					return undefined;
+				},
+			},
+			sessionManager: {
+				getSessionId: () => sessionId,
+				getEntries: () => [],
+			},
+		} as unknown as ExtensionContext;
+
+		const state = getState(ctx);
+		state.r2 = {
+			isClosed: false,
+			close: () => {},
+			cmd: async () => "Unknown command",
+			cmdj: async (c: string) =>
+				c.startsWith("pdfj") ? { ops: [{ addr: 0x401000, disasm: "push rbp" }] } : { code: "" },
+		} as unknown as R2Session;
+
+		try {
+			await showCodeView(ctx, "0x401000", "sym.main");
+			expect(customCalled).toBe(false);
+			expect(notifications).toHaveLength(1);
+			expect(notifications[0]!.type).toBe("info");
+			expect(notifications[0]!.message).toContain("sym.main");
+			expect(notifications[0]!.message).toContain("0x401000  push rbp");
+		} finally {
+			shutdownState(sessionId);
+		}
 	});
 });
