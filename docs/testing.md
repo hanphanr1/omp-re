@@ -104,5 +104,5 @@ cached copy under `~/.omp/plugins/cache/plugins/...` is a **copy, not a
 symlink**, so an edit to your checkout does nothing until you reinstall:
 
 ```bash
-omp plugin upgrade omp-re@unit221b
+omp plugin upgrade omp-re@hanphanr1
 ```

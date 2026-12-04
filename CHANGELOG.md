@@ -30,8 +30,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- Fixed `/re on` in `extensions/re/index.ts` for omp 19.4's `pi.getAllTools()`
-  returning `ToolInfo[]` instead of `string[]`.
+- Fixed `/re on` in `extensions/re/index.ts` to read tool names from the
+  `ToolInfo` objects returned by `pi.getAllTools()`.
+- Fixed picker panels and the code view to fall back to text notifications in
+  non-TUI modes (`ctx.mode !== "tui"`, e.g. RPC/ACP) as well as headless mode.
+- Serialized per-session `R2Session` opens and lazy respawns so concurrent
+  calls share a single in-flight spawn and superseded or post-shutdown spawns
+  close immediately without leaking radare2 processes.
 - Hoisted Zod parameter schemas and used arrow-function `execute` handlers in
   `tools-read.ts`, `tools-mutate.ts`, and `tools-triage.ts` so `registerTool`
   infers `params` from the schemas without `unknown` errors (`tsc --noEmit`
